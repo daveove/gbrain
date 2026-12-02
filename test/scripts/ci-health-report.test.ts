@@ -10,7 +10,7 @@ import { describe, expect, test } from 'bun:test';
 import type { GitHubClient } from '../../scripts/lib/gh-issue.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CAPS, collectHealth, firstAttempt, parseWindow, renderHealth, shardRatio, topFailingFiles, type Annotation, type Job, type Run } from '../../scripts/ci-health-report.ts';
+import { CAPS, collectHealth, createReportIssue, firstAttempt, parseWindow, renderHealth, shardRatio, topFailingFiles, type Annotation, type Job, type Run } from '../../scripts/ci-health-report.ts';
 
 const repo = { full_name: 'garrytan/gbrain' };
 const run = (id: number, conclusion: string, attempt = 1, fork = false): Run => ({
@@ -22,6 +22,15 @@ const shard = (id: number, name: string, secs: number, conclusion = 'success'): 
 });
 
 describe('ci-health-report', () => {
+  test('only the disabled Issues response falls back to a logged report', async () => {
+    const client = (status: number, message: string): GitHubClient => ({
+      async request() { throw Object.assign(new Error(message), { status }); },
+    });
+    expect(await createReportIssue(client(410, 'Issues has been disabled in this repository.'), 'title', 'body')).toBeNull();
+    await expect(createReportIssue(client(410, 'Gone'), 'title', 'body')).rejects.toThrow('Gone');
+    await expect(createReportIssue(client(403, 'Issues has been disabled in this repository.'), 'title', 'body')).rejects.toThrow();
+    expect(await createReportIssue({ async request<T>() { return { number: 42 } as T; } }, 'title', 'body')).toBe(42);
+  });
   test('first-attempt pass counts only runs that passed without a re-run; cancelled runs are ignored', () => {
     expect(firstAttempt([run(1, 'success'), run(2, 'success', 2), run(3, 'failure'), run(4, 'cancelled')])).toEqual({ runs: 3, pass: 1, rate: 1 / 3 });
   });

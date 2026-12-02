@@ -49,6 +49,16 @@ export const SPREAD_LIMIT = 1.25;
 export const CAPS = { failedRunsSampled: 15, spreadRunsSampled: 10, searchResults: 1000, minSplitMs: 3_600_000 };
 export const TARGETS = { master: 0.95, pr: 0.9 };
 export const STRESS_JOB = 'stress-changed-tests';
+
+/** A repository with Issues disabled still gets the report in the workflow log. */
+export async function createReportIssue(client: GitHubClient, title: string, body: string): Promise<number | null> {
+  try {
+    return (await createIssue(client, title, body, [LABEL])).number;
+  } catch (e) {
+    if ((e as { status?: number })?.status === 410 && e instanceof Error && e.message.includes('Issues has been disabled in this repository')) return null;
+    throw e;
+  }
+}
 const AGGREGATORS = new Set(['test-status', 'e2e-status']);
 const WORKFLOWS = [
   { file: 'test.yml', name: 'Test', shard: /^test \(\d+\)$/, lane: 'unit' },
@@ -446,7 +456,12 @@ if (import.meta.main) {
       number = existing.number;
       console.log(`[ci-health] updated #${existing.number}`);
     } else {
-      number = (await createIssue(client, title, body, [LABEL])).number;
+      const created = await createReportIssue(client, title, body);
+      if (created === null) {
+        console.log(`[ci-health] GitHub Issues is disabled; report was not published as an issue.\n--- title: ${title}\n--- body:\n${body}`);
+        process.exit(0);
+      }
+      number = created;
       console.log(`[ci-health] opened #${number}`);
     }
     if (explicit && missed.length) {
